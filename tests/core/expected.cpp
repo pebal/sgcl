@@ -535,22 +535,22 @@ TEST(Aliases_Tests, TheStandardTypesSafeWithAPointerUnderTheLibrarysNames) {
     const int before = Node::alive.load();
     struct Bag {
         optional<tracked_ptr<Node>> maybe;
-        pair<int, tracked_ptr<Node>> pair;
-        tuple<tracked_ptr<Node>, int> tuple;
+        pair<int, tracked_ptr<Node>> two;
+        tuple<tracked_ptr<Node>, int> both;
     };
     tracked_ptr<Bag> bag;
     off_frame([&] {
         bag = make_tracked<Bag>();
         bag->maybe = make_tracked<Node>(1);
-        bag->pair = {2, make_tracked<Node>(2)};
-        bag->tuple = {make_tracked<Node>(3), 3};
+        bag->two = {2, make_tracked<Node>(2)};
+        bag->both = {make_tracked<Node>(3), 3};
     });
     settle_heap();
     EXPECT_EQ(Node::alive.load(), before + 3);
     off_frame([&] {
         EXPECT_EQ((*bag->maybe)->value, 1);
-        EXPECT_EQ(bag->pair.second->value, 2);
-        EXPECT_EQ(std::get<0>(bag->tuple)->value, 3);
+        EXPECT_EQ(bag->two.second->value, 2);
+        EXPECT_EQ(std::get<0>(bag->both)->value, 3);
         bag->maybe = nullopt;
     });
     settle_heap();

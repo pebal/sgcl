@@ -408,7 +408,7 @@ namespace sgcl::inline v1::net::s3 {
                     }
                 }
                 out.alg = want->alg;
-                out.checksum = sum.base64();
+                out.checksum_base64 = sum.base64();
                 if (!given.empty() && checksum_raw(want->alg, given) != sum.raw()) {
                     blob_abandon(**w);
                     co_return unexpected(bad_checksum(want->alg));
@@ -1525,7 +1525,7 @@ namespace sgcl::inline v1::net::s3 {
             v.access_key = std::string(c.access_key.as_string_view());
             if (got->alg != checksum::none) {
                 v.checksum_alg = std::string(to_string(got->alg).as_string_view());
-                v.checksum = got->checksum;
+                v.checksum = got->checksum_base64;
                 v.checksum_type = "FULL_OBJECT";
             }
             auto done = co_await commit(s, plain(c.bucket), std::move(v), std::string(r.header("If-None-Match").as_string_view()), std::string(r.header("If-Match").as_string_view()));
@@ -2143,7 +2143,7 @@ namespace sgcl::inline v1::net::s3 {
                 part.etag = sigv4::detail::hex(got->md5.data(), 16);
                 if (got->alg != checksum::none) {
                     part.checksum_alg = std::string(to_string(got->alg).as_string_view());
-                    part.checksum = got->checksum;
+                    part.checksum = got->checksum_base64;
                 }
             }
             part.mtime_ms = now_ms();

@@ -191,8 +191,11 @@ namespace sgcl::inline v1 {
         }
 
     private:
+        // Never forced inline: a callable that holds a function of the same
+        // signature may call this same invoker again, and GCC refuses a forced
+        // function it meets inside itself (DESIGN 1719)
         template<class F>
-        SGCL_INLINE_HOT static R _call(const void* s, Args&&... a) {
+        static R _call(const void* s, Args&&... a) {
             return detail::invoke_as<R>(*Storage::template _value<F>(*static_cast<const Storage*>(s)), std::forward<Args>(a)...);
         }
     };
@@ -310,8 +313,9 @@ namespace sgcl::inline v1 {
             }
 
         private:
+            // Never forced inline, as function's
             template<class F>
-            SGCL_INLINE_HOT static R _call(const void* s, Args&&... a) noexcept(Noexcept) {
+            static R _call(const void* s, Args&&... a) noexcept(Noexcept) {
                 return invoke_as<R>(*static_cast<CallAs<F>*>(Storage::template _value<F>(*static_cast<const Storage*>(s))), std::forward<Args>(a)...);
             }
         };

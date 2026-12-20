@@ -278,6 +278,26 @@ TEST(Function_Tests, AClosureCapturingItsOwnerIsACycle) {
     EXPECT_EQ(Node::alive.load(), before);                   // the cycle collected
 }
 
+// A callable that holds a function of the same signature: the invoker, the
+// copy, the move and the destruction of one closure type run again inside
+// themselves
+TEST(Function_Tests, AFunctionWrappedInItsOwnSignature) {
+    const int before = Counted::alive.load();
+    {
+        function<int(int)> f = [c = Counted()](int x) { return x + c(); };
+        for (int i = 0; i < 3; ++i) {
+            f = [g = f](int x) { return 2 * g(x); };   // one closure type, three times
+        }
+        EXPECT_EQ(f(5), 48);   // ((5 + 1) * 2) * 2 * 2
+        function<int(int)> copy = f;
+        f = nullptr;
+        EXPECT_EQ(copy(0), 8);
+        function<int(int)> moved = std::move(copy);
+        EXPECT_EQ(moved(1), 16);
+    }
+    EXPECT_EQ(Counted::alive.load(), before);
+}
+
 TEST(MoveOnlyFunction_Tests, TheInterfaceOfStdMoveOnlyFunction) {
     move_only_function<int(int)> empty;
     EXPECT_FALSE(empty);
@@ -303,6 +323,20 @@ TEST(MoveOnlyFunction_Tests, TheInterfaceOfStdMoveOnlyFunction) {
     move_only_function<void()> mutating = [calls]() mutable { ++calls; };   // non-const call
     mutating();
     swap(mutating, mutating);
+}
+
+TEST(MoveOnlyFunction_Tests, AFunctionWrappedInItsOwnSignature) {
+    const int before = Counted::alive.load();
+    {
+        move_only_function<int(int)> f = [c = Counted()](int x) { return x + c(); };
+        for (int i = 0; i < 3; ++i) {
+            f = [g = std::move(f)](int x) mutable { return 2 * g(x); };
+        }
+        EXPECT_EQ(f(5), 48);
+        move_only_function<int(int)> moved = std::move(f);
+        EXPECT_EQ(moved(1), 16);
+    }
+    EXPECT_EQ(Counted::alive.load(), before);
 }
 
 TEST(MoveOnlyFunction_Tests, FromAnEmptyOneOfAnotherSignatureItIsEmpty) {

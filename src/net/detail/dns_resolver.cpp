@@ -49,9 +49,9 @@ namespace sgcl::inline v1::net::detail {
 
     void DnsContext::let_go() noexcept {
         std::lock_guard lock(m);
-        if (udp) {
-            (void)udp.close();
-            udp = udp::socket();
+        if (udp_socket) {
+            (void)udp_socket.close();
+            udp_socket = udp::socket();
         }
         if (tcp) {
             (void)tcp.close();

@@ -250,7 +250,7 @@ namespace sgcl::inline v1::crypto {
         SGCL_TARGET_ARM64_CRYPTO
         void short_arm64_r(const detail::AesArm64Key& k, const detail::AesArm64DecryptKey& d, Table l, const unsigned char* nb_bytes, unsigned bottom,
                            const unsigned char* ad_bytes, bool has_ad, const unsigned char* in, size_t n, unsigned char* out, unsigned char* full_tag) noexcept {
-            auto enc2 = [&](uint8x16_t& a, uint8x16_t& b) {
+            auto enc2 = [&](uint8x16_t& a, uint8x16_t& b) SGCL_INLINE_ARM64_CRYPTO {
                 for (unsigned r = 0; r + 1 < Rounds; ++r) {
                     a = vaesmcq_u8(vaeseq_u8(a, k.rk[r]));
                     b = vaesmcq_u8(vaeseq_u8(b, k.rk[r]));
@@ -258,7 +258,7 @@ namespace sgcl::inline v1::crypto {
                 a = veorq_u8(vaeseq_u8(a, k.rk[Rounds - 1]), k.rk[Rounds]);
                 b = veorq_u8(vaeseq_u8(b, k.rk[Rounds - 1]), k.rk[Rounds]);
             };
-            auto enc1 = [&](uint8x16_t a) {
+            auto enc1 = [&](uint8x16_t a) SGCL_INLINE_ARM64_CRYPTO {
                 for (unsigned r = 0; r + 1 < Rounds; ++r) {
                     a = vaesmcq_u8(vaeseq_u8(a, k.rk[r]));
                 }

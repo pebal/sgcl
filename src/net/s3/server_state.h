@@ -179,7 +179,7 @@ namespace sgcl::inline v1::net::s3 {
             std::array<unsigned char, 16> md5{};
             uint64_t size = 0;
             checksum alg = checksum::none;
-            std::string checksum;     // base64
+            std::string checksum_base64;
         };
 
         // The trailer fields an aws-chunked body ended with

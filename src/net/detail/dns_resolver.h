@@ -161,7 +161,7 @@ namespace sgcl::inline v1::net::detail {
             if (stopped) {
                 return false;
             }
-            udp = s;
+            udp_socket = s;
             return true;
         }
 
@@ -172,8 +172,8 @@ namespace sgcl::inline v1::net::detail {
         void cancel() noexcept {
             std::lock_guard lock(m);
             stopped = true;
-            if (udp) {
-                (void)udp.close();
+            if (udp_socket) {
+                (void)udp_socket.close();
             }
             if (tcp) {
                 (void)tcp.close();
@@ -197,7 +197,7 @@ namespace sgcl::inline v1::net::detail {
         async::stop_token stop;
         std::mutex m;
         bool stopped = false;
-        udp::socket udp;
+        udp::socket udp_socket;
         connection tcp;
         async::detail::ChannelState<DnsAnswer> done;
         array<byte, QuerySize + AnswerSize> buffer;
